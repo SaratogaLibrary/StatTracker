@@ -35,7 +35,7 @@
       }
     },
     "bundle": {
-	  "targets": ["app", "dmg", "appimage", "deb", "nsis"],
+      "targets": ["app", "dmg", "appimage", "deb", "nsis", "updater"],
       "active": true,
       "identifier": "org.sspl.stattracker",
       "icon": [
