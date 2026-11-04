@@ -2,6 +2,8 @@
 
 A chromeless, cross-platform desktop widget for recording reference-desk question tallies. It talks to a REST compatible web app, caches clicks in a local SQLite file when the network is down, and ships with HTML/CSS/JS templates that can be customized per machine.
 
+![4 bars progressing upwards to illustrate a chart, surrounded by a rounded square](./stattracker.svg)
+
 ## Requirements to Run From Source
 
 - Rust (stable) and a C toolchain (Visual Studio Build Tools on Windows)
