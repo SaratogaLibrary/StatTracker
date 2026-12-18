@@ -161,6 +161,13 @@ ${body}
     }).catch(() => invoke("set_widget_size", { width, height }));
   }
 
+  function applyWindowTitle(config) {
+    const title = String(config?.window_title || config?.windowTitle || "StatTracker").trim()
+      || "StatTracker";
+    document.title = title;
+    appWindow.setTitle(title).catch(() => {});
+  }
+
   async function applyOpacity() {
     const dim =
       session.alwaysOnTop && !session.hovered
@@ -426,7 +433,7 @@ ${body}
         return;
       }
 
-      document.title = bootstrap.config.window_title || "StatTracker";
+      applyWindowTitle(bootstrap.config);
       resetInactivity();
       await mountTemplate(template, bootstrap);
     } catch (error) {
@@ -486,6 +493,7 @@ ${body}
       if (bootstrap.question_types?.length) {
         window.StatTracker.questionTypes = bootstrap.question_types;
       }
+      applyWindowTitle(bootstrap.config);
       await applyAppearance(bootstrap.config);
       if (needsRebuild) {
         await render(false);

@@ -29,6 +29,8 @@ impl InnerState {
 pub struct AppState {
     pub inner: Mutex<InnerState>,
     pub syncing: AtomicBool,
+    /// Hostname read once at process start. Clicks copy it; they do not call the OS again.
+    pub computer_name: String,
 }
 
 impl AppState {
@@ -44,6 +46,49 @@ impl AppState {
                 pending_storage: None,
             }),
             syncing: AtomicBool::new(false),
+            computer_name: computer_name(),
         }
     }
+}
+
+fn computer_name() -> String {
+    let name = read_computer_name();
+    let name = name.trim();
+    if name.is_empty() {
+        "unknown".to_string()
+    } else {
+        name.to_string()
+    }
+}
+
+#[cfg(windows)]
+fn read_computer_name() -> String {
+    use std::os::windows::ffi::OsStringExt;
+
+    extern "system" {
+        fn GetComputerNameW(lp_buffer: *mut u16, n_size: *mut u32) -> i32;
+    }
+    let mut buffer = [0u16; 256];
+    let mut len = buffer.len() as u32;
+    let ok = unsafe { GetComputerNameW(buffer.as_mut_ptr(), &mut len) };
+    if ok == 0 {
+        return String::new();
+    }
+    std::ffi::OsString::from_wide(&buffer[..len as usize])
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[cfg(not(windows))]
+fn read_computer_name() -> String {
+    extern "C" {
+        fn gethostname(buf: *mut i8, len: usize) -> i32;
+    }
+    let mut buffer = [0u8; 256];
+    let ok = unsafe { gethostname(buffer.as_mut_ptr() as *mut i8, buffer.len()) };
+    if ok != 0 {
+        return String::new();
+    }
+    let end = buffer.iter().position(|byte| *byte == 0).unwrap_or(buffer.len());
+    String::from_utf8_lossy(&buffer[..end]).into_owned()
 }

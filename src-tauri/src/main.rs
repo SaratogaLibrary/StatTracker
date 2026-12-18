@@ -47,6 +47,7 @@ fn main() {
             let handle = app.handle();
             match config::load_config(&handle) {
                 Ok(Some(config)) if config.is_complete() => {
+                    commands::apply_main_window_title(&handle, &config.window_title);
                     let _ = config::ensure_user_templates(
                         &handle,
                         PathBuf::from(&config.storage_directory).as_path(),

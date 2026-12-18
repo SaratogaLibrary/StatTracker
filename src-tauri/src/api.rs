@@ -50,6 +50,7 @@ struct ApiStatus {
 struct TallyPayload<'a> {
     desk_id: i64,
     question_type_id: i64,
+    computer_name: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     created: Option<&'a str>,
 }
@@ -191,6 +192,7 @@ pub async fn post_tally(
     base_url: &str,
     desk_id: i64,
     question_type_id: i64,
+    computer_name: &str,
     created: Option<&str>,
 ) -> AppResult<()> {
     let client = post_client_for(base_url)?;
@@ -202,6 +204,7 @@ pub async fn post_tally(
         .json(&TallyPayload {
             desk_id,
             question_type_id,
+            computer_name,
             created,
         })
         .send()

@@ -40,7 +40,7 @@ pub async fn sync_once(app: &AppHandle) -> AppResult<bool> {
 
 async fn drain_unsynced(app: &AppHandle) -> AppResult<bool> {
     loop {
-        let (base_url, queue) = {
+        let (base_url, desk_id, queue) = {
             let state = app.state::<AppState>();
             let inner = state
                 .inner
@@ -53,19 +53,24 @@ async fn drain_unsynced(app: &AppHandle) -> AppResult<bool> {
             let Some(conn) = inner.db.as_ref() else {
                 return Ok(inner.online);
             };
-            (config.base_url, db::unsynced(conn)?)
+            (config.base_url.clone(), config.desk_id, db::unsynced(conn)?)
         };
 
         if queue.is_empty() {
-            set_online(app, true, None);
-            return Ok(true);
+            return confirm_reachable(app, &base_url, desk_id).await;
         }
 
         for item in queue {
+            let computer_name = if item.computer_name.is_empty() {
+                app.state::<AppState>().computer_name.clone()
+            } else {
+                item.computer_name
+            };
             match api::post_tally(
                 &base_url,
                 item.desk_id,
                 item.question_type_id,
+                &computer_name,
                 Some(&item.created),
             )
             .await
@@ -82,6 +87,21 @@ async fn drain_unsynced(app: &AppHandle) -> AppResult<bool> {
                     return Ok(false);
                 }
             }
+        }
+    }
+}
+
+/// An empty queue is not evidence the server is reachable. The idle sync
+/// uses the configured desk view as a probe so a bad base URL stays offline.
+async fn confirm_reachable(app: &AppHandle, base_url: &str, desk_id: i64) -> AppResult<bool> {
+    match api::fetch_question_types(base_url, desk_id).await {
+        Ok(_) => {
+            set_online(app, true, None);
+            Ok(true)
+        }
+        Err(err) => {
+            set_online(app, false, Some(err.to_string()));
+            Ok(false)
         }
     }
 }

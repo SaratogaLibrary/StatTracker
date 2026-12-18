@@ -298,8 +298,17 @@ fn question_types_source_changed(previous: Option<&Config>, next: &Config) -> bo
     }
 }
 
+pub fn apply_main_window_title(app: &AppHandle, title: &str) {
+    let title = title.trim();
+    let title = if title.is_empty() { "StatTracker" } else { title };
+    if let Some(window) = app.get_window("main") {
+        let _ = window.set_title(title);
+    }
+}
+
 fn publish_saved_config(app: &AppHandle, close_settings: bool) {
     if let Ok(bootstrap) = build_bootstrap(app) {
+        apply_main_window_title(app, &bootstrap.config.window_title);
         let ready = !bootstrap.question_types.is_empty();
         let _ = app.emit_all("config-saved", &bootstrap);
         if close_settings && ready {
@@ -527,7 +536,12 @@ pub fn record_tally(app: AppHandle, question_type_id: i64) -> AppResult<RecordRe
             .map_err(|_| "Internal state lock was poisoned.")?;
         let config = inner.config.clone().ok_or(AppError::NotConfigured)?;
         let conn = inner.db.as_ref().ok_or(AppError::NotConfigured)?;
-        db::insert_tally(conn, config.desk_id, question_type_id)?;
+        db::insert_tally(
+            conn,
+            config.desk_id,
+            question_type_id,
+            &state.computer_name,
+        )?;
         db::stats(conn)?
     };
 

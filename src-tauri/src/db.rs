@@ -31,6 +31,7 @@ pub struct QueuedTally {
     pub id: i64,
     pub desk_id: i64,
     pub question_type_id: i64,
+    pub computer_name: String,
     pub created: String,
 }
 
@@ -61,7 +62,23 @@ pub fn open(path: &std::path::Path) -> AppResult<Connection> {
         );
         "#,
     )?;
+    ensure_computer_name_column(&conn)?;
     Ok(conn)
+}
+
+fn ensure_computer_name_column(conn: &Connection) -> AppResult<()> {
+    let mut stmt = conn.prepare("PRAGMA table_info(question_tallies)")?;
+    let names = stmt.query_map([], |row| row.get::<_, String>(1))?;
+    for name in names {
+        if name? == "computer_name" {
+            return Ok(());
+        }
+    }
+    conn.execute(
+        "ALTER TABLE question_tallies ADD COLUMN computer_name TEXT NOT NULL DEFAULT ''",
+        [],
+    )?;
+    Ok(())
 }
 
 pub fn replace_desks(conn: &Connection, desks: &[Desk]) -> AppResult<()> {
@@ -129,11 +146,16 @@ pub fn list_question_types(conn: &Connection) -> AppResult<Vec<QuestionType>> {
     Ok(out)
 }
 
-pub fn insert_tally(conn: &Connection, desk_id: i64, question_type_id: i64) -> AppResult<QueuedTally> {
+pub fn insert_tally(
+    conn: &Connection,
+    desk_id: i64,
+    question_type_id: i64,
+    computer_name: &str,
+) -> AppResult<QueuedTally> {
     conn.execute(
-        "INSERT INTO question_tallies (desk_id, question_type_id, created, synced)
-         VALUES (?1, ?2, DATETIME('now', 'localtime'), 0)",
-        params![desk_id, question_type_id],
+        "INSERT INTO question_tallies (desk_id, question_type_id, computer_name, created, synced)
+         VALUES (?1, ?2, ?3, DATETIME('now', 'localtime'), 0)",
+        params![desk_id, question_type_id, computer_name],
     )?;
     let id = conn.last_insert_rowid();
     let created: String = conn.query_row(
@@ -145,6 +167,7 @@ pub fn insert_tally(conn: &Connection, desk_id: i64, question_type_id: i64) -> A
         id,
         desk_id,
         question_type_id,
+        computer_name: computer_name.to_string(),
         created,
     })
 }
@@ -159,7 +182,7 @@ pub fn mark_synced(conn: &Connection, id: i64) -> AppResult<()> {
 
 pub fn unsynced(conn: &Connection) -> AppResult<Vec<QueuedTally>> {
     let mut stmt = conn.prepare(
-        "SELECT id, desk_id, question_type_id, created
+        "SELECT id, desk_id, question_type_id, COALESCE(computer_name, ''), created
          FROM question_tallies
          WHERE synced = 0
          ORDER BY id ASC",
@@ -169,7 +192,8 @@ pub fn unsynced(conn: &Connection) -> AppResult<Vec<QueuedTally>> {
             id: row.get(0)?,
             desk_id: row.get(1)?,
             question_type_id: row.get(2)?,
-            created: row.get(3)?,
+            computer_name: row.get(3)?,
+            created: row.get(4)?,
         })
     })?;
     let mut out = Vec::new();
@@ -191,6 +215,39 @@ pub fn stats(conn: &Connection) -> AppResult<Stats> {
         month: count("created >= datetime('now', 'localtime', '-1 month')")?,
         year: count("created >= datetime('now', 'localtime', '-1 year')")?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn existing_tally_table_gains_computer_name() {
+        let path = std::env::temp_dir().join(format!(
+            "stattracker-computer-name-{}.db",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE question_tallies (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created TEXT NOT NULL DEFAULT (DATETIME('now', 'localtime')),
+                desk_id INTEGER NOT NULL,
+                question_type_id INTEGER NOT NULL,
+                synced INTEGER NOT NULL DEFAULT 0
+            );",
+        )
+        .unwrap();
+        drop(conn);
+        let conn = open(&path).unwrap();
+        let tally = insert_tally(&conn, 4, 9, "CIRC-DESK-01").unwrap();
+        assert_eq!(tally.computer_name, "CIRC-DESK-01");
+        let queued = unsynced(&conn).unwrap();
+        assert_eq!(queued[0].computer_name, "CIRC-DESK-01");
+        drop(conn);
+        let _ = std::fs::remove_file(&path);
+    }
 }
 
 pub fn empty_stats() -> Stats {

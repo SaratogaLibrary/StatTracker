@@ -64,7 +64,7 @@ All HTTP calls are made from Rust (not the webview), so CORS is not required.
 
 - `GET {base}desks/index.json`.
 - `GET {base}desks/view/{deskId}.json`.
-- `POST {base}question-tallies/add` as JSON (`X-Requested-With: XMLHttpRequest`) with `desk_id` and `question_type_id` in the body.
+- `POST {base}question-tallies/add` as JSON (`X-Requested-With: XMLHttpRequest`) with `desk_id`, `question_type_id`, `computer_name`, and `created` in the body. `computer_name` is the hostname read once at startup.
 
 Self-signed certificates are accepted only for localhost and `*.loc` / `*.local` / `*.test` hosts.  
 _Windows Domain administrators may be able to bypass SmartScreen warnings for Windows clients by using Group Policy Objects._
