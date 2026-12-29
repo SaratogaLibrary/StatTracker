@@ -35,6 +35,18 @@ pub struct Config {
     pub inactivity_message: String,
     #[serde(default = "default_template")]
     pub active_template: String,
+    #[serde(default)]
+    pub templates_available: Vec<String>,
+    #[serde(default)]
+    pub templates_locked: bool,
+    #[serde(default)]
+    pub inactivity_timer_locked: bool,
+    #[serde(default)]
+    pub inactivity_message_locked: bool,
+    #[serde(default)]
+    pub inactivity_enabled_locked: bool,
+    #[serde(default)]
+    pub pinned_opacity_locked: bool,
 }
 
 fn default_title() -> String {
@@ -76,7 +88,37 @@ impl Config {
             inactivity_minutes: default_inactivity_minutes(),
             inactivity_message: default_inactivity_message(),
             active_template: default_template(),
+            templates_available: Vec::new(),
+            templates_locked: false,
+            inactivity_timer_locked: false,
+            inactivity_message_locked: false,
+            inactivity_enabled_locked: false,
+            pinned_opacity_locked: false,
         }
+    }
+
+    pub fn clear_setup_locks(&mut self) {
+        self.templates_available.clear();
+        self.templates_locked = false;
+        self.inactivity_timer_locked = false;
+        self.inactivity_message_locked = false;
+        self.inactivity_enabled_locked = false;
+        self.pinned_opacity_locked = false;
+    }
+
+    pub fn restore_setup_defaults(&mut self, installed_ids: &[String]) {
+        self.unfocused_opacity = default_opacity();
+        self.inactivity_enabled = false;
+        self.inactivity_minutes = default_inactivity_minutes();
+        self.inactivity_message = default_inactivity_message();
+        let fallback = default_template();
+        self.active_template = installed_ids
+            .iter()
+            .find(|id| *id == &fallback)
+            .cloned()
+            .or_else(|| installed_ids.first().cloned())
+            .unwrap_or(fallback);
+        self.clear_setup_locks();
     }
 
     pub fn is_complete(&self) -> bool {
@@ -85,9 +127,16 @@ impl Config {
 
     pub fn normalize(&mut self) {
         self.base_url = normalize_base_url(&self.base_url);
-        if self.unfocused_opacity > 100 {
-            self.unfocused_opacity = 100;
-        }
+        self.unfocused_opacity = self.unfocused_opacity.clamp(15, 100);
+        self.templates_available.retain(|id| {
+            let id = id.trim();
+            !id.is_empty()
+                && id != "."
+                && id != ".."
+                && !id.contains('/')
+                && !id.contains('\\')
+                && !id.contains('\0')
+        });
         if self.update_mode != "silent" && self.update_mode != "manual" {
             self.update_mode = "notify".into();
         }

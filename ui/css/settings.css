@@ -104,7 +104,10 @@ textarea {
   font: inherit;
 }
 
-input[readonly] {
+input[readonly],
+select:disabled,
+textarea[readonly],
+input:disabled {
   background: color-mix(in oklab, var(--line) 35%, white);
   cursor: default;
 }

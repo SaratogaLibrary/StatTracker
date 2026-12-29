@@ -171,7 +171,7 @@ ${body}
   async function applyOpacity() {
     const dim =
       session.alwaysOnTop && !session.hovered
-        ? Math.max(0, Math.min(100, session.unfocusedOpacity)) / 100
+        ? Math.max(15, Math.min(100, session.unfocusedOpacity)) / 100
         : 1;
     host.style.setProperty("--dim", String(dim));
   }
@@ -182,7 +182,7 @@ ${body}
     }
     const opacity = Number(config.unfocused_opacity ?? config.unfocusedOpacity);
     if (Number.isFinite(opacity)) {
-      session.unfocusedOpacity = Math.max(0, Math.min(100, opacity));
+      session.unfocusedOpacity = Math.max(15, Math.min(100, opacity));
     }
     if (typeof config.always_on_top === "boolean" || typeof config.alwaysOnTop === "boolean") {
       session.alwaysOnTop = Boolean(config.always_on_top ?? config.alwaysOnTop);

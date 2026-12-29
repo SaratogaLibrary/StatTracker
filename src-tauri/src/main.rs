@@ -4,6 +4,7 @@ mod api;
 mod commands;
 mod config;
 mod db;
+mod desk_setup;
 mod error;
 mod state;
 mod sync;
@@ -25,6 +26,7 @@ fn main() {
             commands::get_default_storage,
             commands::pick_directory,
             commands::fetch_desks,
+            commands::preview_desk_settings,
             commands::save_config,
             commands::refresh_question_types,
             commands::cycle_template,
@@ -66,7 +68,7 @@ fn main() {
                     let startup = handle.clone();
                     let startup_config = config.clone();
                     tauri::async_runtime::spawn(async move {
-                        let _ = sync::refresh_types(&startup, &startup_config).await;
+                        let _ = sync::refresh_types(&startup, &startup_config, false).await;
                     });
                     if config.update_mode != "manual" {
                         let update_handle = handle.clone();

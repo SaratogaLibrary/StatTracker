@@ -11,8 +11,8 @@
   <main class="wrap">
     <h1>StatTracker Settings</h1>
     <p class="lede">Choose the web app, desk, and local storage for this computer. These values can be changed later from the widget.</p>
-
-    <form id="settings-form" novalidate>
+    <p class="status" id="settings-loading" role="status">Loading settings…</p>
+    <form id="settings-form" novalidate hidden>
       <fieldset>
         <legend>Web application</legend>
         <div class="field">
@@ -55,12 +55,13 @@
           </div>
           <p class="hint">SQLite cache, configuration, and templates are stored here. Use Browse to choose a folder; the path cannot be typed.</p>
         </div>
-        <div class="field">
+        <div class="field" id="template-field">
           <label for="active_template">Template</label>
           <select id="active_template" name="active_template">
             <option value="horizontal">Horizontal</option>
             <option value="vertical">Vertical</option>
           </select>
+          <p class="hint" id="template-lock-hint" hidden>This desk locks the template.</p>
         </div>
       </fieldset>
 
@@ -75,8 +76,8 @@
           Always on top
         </label>
         <div class="field">
-          <label for="unfocused_opacity">Opacity when always-on-top and not hovered (0–100)</label>
-          <input id="unfocused_opacity" name="unfocused_opacity" type="number" min="0" max="100" value="55" />
+          <label for="unfocused_opacity">Opacity when always-on-top and not hovered (15–100)</label>
+          <input id="unfocused_opacity" name="unfocused_opacity" type="number" min="15" max="100" value="55" />
         </div>
         <div class="field">
           <label for="update_mode">Updates</label>

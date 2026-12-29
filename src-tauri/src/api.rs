@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 use crate::db::{Desk, QuestionType};
+use crate::desk_setup::{self, DeskMetadata};
 use crate::error::{AppError, AppResult};
 
 #[derive(Debug, Deserialize)]
@@ -14,6 +15,11 @@ struct DeskView {
     name: String,
     #[serde(default)]
     question_types: Vec<RawQuestionType>,
+}
+
+pub struct DeskSetup {
+    pub question_types: Vec<QuestionType>,
+    pub metadata: Option<DeskMetadata>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -94,6 +100,21 @@ fn accepts_invalid_certs(url: &str) -> bool {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::is_web_base_url;
+
+    #[test]
+    fn only_http_urls_are_probed() {
+        assert!(is_web_base_url("https://example.com/"));
+        assert!(is_web_base_url("http://localhost/app/"));
+        assert!(!is_web_base_url(r"C:\desk\data"));
+        assert!(!is_web_base_url(r"\\server\share\app"));
+        assert!(!is_web_base_url("file:///C:/desk/data"));
+        assert!(!is_web_base_url("/var/lib/stattracker"));
+    }
+}
+
 fn join_url(base: &str, route: &str) -> String {
     let base = if base.ends_with('/') {
         base.to_string()
@@ -123,7 +144,31 @@ pub async fn fetch_desks(base_url: &str) -> AppResult<Vec<Desk>> {
     })
 }
 
-pub async fn fetch_question_types(base_url: &str, desk_id: i64) -> AppResult<Vec<QuestionType>> {
+pub fn is_web_base_url(base_url: &str) -> bool {
+    reqwest::Url::parse(base_url.trim())
+        .map(|url| matches!(url.scheme(), "http" | "https"))
+        .unwrap_or(false)
+}
+
+/// Reachability check for the configured base URL only. This does not call
+/// desk or tally endpoints, which may query the application database.
+pub async fn probe_base_url(base_url: &str) -> AppResult<()> {
+    if !is_web_base_url(base_url) {
+        return Ok(());
+    }
+    let client = client_for(base_url)?;
+    let response = client.get(base_url).send().await?;
+    if response.status().is_success() {
+        Ok(())
+    } else {
+        Err(AppError::Message(format!(
+            "The base URL did not return a successful response (HTTP {}).",
+            response.status()
+        )))
+    }
+}
+
+pub async fn fetch_desk_setup(base_url: &str, desk_id: i64) -> AppResult<DeskSetup> {
     let client = client_for(base_url)?;
     let url = join_url(base_url, &format!("desks/view/{desk_id}.json"));
     let response = client.get(&url).send().await?;
@@ -142,17 +187,20 @@ pub async fn fetch_question_types(base_url: &str, desk_id: i64) -> AppResult<Vec
         DeskViewResponse::Wrapped { desk } => desk,
     };
     let _ = (view.id, view.name);
-    Ok(view
-        .question_types
-        .into_iter()
-        .enumerate()
-        .map(|(index, item)| QuestionType {
-            id: item.id,
-            name: item.name,
-            description: item.description,
-            sort_order: index as i64,
-        })
-        .collect())
+    Ok(DeskSetup {
+        metadata: desk_setup::metadata_from_desk_json(&body),
+        question_types: view
+            .question_types
+            .into_iter()
+            .enumerate()
+            .map(|(index, item)| QuestionType {
+                id: item.id,
+                name: item.name,
+                description: item.description,
+                sort_order: index as i64,
+            })
+            .collect(),
+    })
 }
 
 fn extract_api_status(body: &str) -> Option<ApiStatus> {

@@ -4,6 +4,7 @@
   const templateSelect = document.getElementById("active_template");
   const deskStatus = document.getElementById("desk-status");
   const formStatus = document.getElementById("form-status");
+  const loadingStatus = document.getElementById("settings-loading");
   const saveButton = document.getElementById("save");
   const updateModeSelect = document.getElementById("update_mode");
   const updateModeHint = document.getElementById("update-mode-hint");
@@ -134,6 +135,60 @@
     });
   }
 
+  function clampOpacity(value) {
+    const opacity = Number(value);
+    if (!Number.isFinite(opacity)) {
+      return 55;
+    }
+    return Math.max(15, Math.min(100, Math.round(opacity)));
+  }
+
+  function setLocked(id, locked, kind) {
+    const node = document.getElementById(id);
+    if (!node) {
+      return;
+    }
+    if (kind === "select" || kind === "checkbox") {
+      node.disabled = Boolean(locked);
+    } else {
+      node.readOnly = Boolean(locked);
+    }
+  }
+
+  function applyDeskSetup(config, templates) {
+    fill("unfocused_opacity", String(clampOpacity(config.unfocused_opacity ?? 55)));
+    fill("inactivity_minutes", String(config.inactivity_minutes || 15));
+    fill("inactivity_message", config.inactivity_message);
+    document.getElementById("inactivity_enabled").checked = Boolean(config.inactivity_enabled);
+    populateTemplates(templates || [], config.active_template || "horizontal");
+    const templateLocked = Boolean(config.templates_locked);
+    setLocked("active_template", templateLocked, "select");
+    document.getElementById("template-lock-hint").hidden = !templateLocked;
+    setLocked("unfocused_opacity", config.pinned_opacity_locked, "input");
+    setLocked("inactivity_minutes", config.inactivity_timer_locked, "input");
+    setLocked("inactivity_message", config.inactivity_message_locked, "input");
+    setLocked("inactivity_enabled", config.inactivity_enabled_locked, "checkbox");
+  }
+
+  async function previewSelectedDesk() {
+    const deskId = Number(deskSelect.value);
+    const baseUrl = document.getElementById("base_url").value.trim();
+    if (!deskId || !baseUrl) {
+      return;
+    }
+    deskStatus.textContent = "Loading desk settings…";
+    try {
+      const preview = await invoke("preview_desk_settings", {
+        baseUrl,
+        deskId,
+      });
+      applyDeskSetup(preview.config, preview.templates);
+      deskStatus.textContent = "";
+    } catch (error) {
+      deskStatus.textContent = String(error);
+    }
+  }
+
   async function loadDesks(selectedId) {
     const baseUrl = document.getElementById("base_url").value.trim();
     if (!baseUrl) {
@@ -163,15 +218,11 @@
     fill("org_name", config.org_name);
     fill("window_title", config.window_title || "StatTracker");
     fill("storage_directory", bootstrap.pending_storage || config.storage_directory || bootstrap.default_storage);
-    fill("unfocused_opacity", String(config.unfocused_opacity ?? 55));
-    fill("inactivity_minutes", String(config.inactivity_minutes || 15));
-    fill("inactivity_message", config.inactivity_message);
     document.getElementById("autostart").checked = config.autostart !== false;
     document.getElementById("always_on_top").checked = Boolean(config.always_on_top);
-    document.getElementById("inactivity_enabled").checked = Boolean(config.inactivity_enabled);
     updateModeSelect.value = normalizeUpdateMode(config.update_mode);
     syncUpdateModeUi();
-    populateTemplates(bootstrap.templates, config.active_template || "vertical");
+    applyDeskSetup(config, bootstrap.templates);
     if (bootstrap.last_error && !bootstrap.question_types.length) {
       formStatus.textContent = bootstrap.last_error;
     }
@@ -182,6 +233,8 @@
     } else if (config.base_url) {
       await loadDesks(config.desk_id);
     }
+    form.hidden = false;
+    loadingStatus.hidden = true;
   }
 
   async function start() {
@@ -198,8 +251,8 @@
     await api.event.listen("config-saved", (event) => {
       const bootstrap = event.payload || {};
       window.StatTrackerSystemWindow?.applyFromBootstrap(bootstrap);
-      if (bootstrap.config?.active_template) {
-        templateSelect.value = bootstrap.config.active_template;
+      if (bootstrap.config) {
+        applyDeskSetup(bootstrap.config, bootstrap.templates || []);
       }
       if (bootstrap.question_types && bootstrap.question_types.length) {
         return;
@@ -222,8 +275,17 @@
     });
 
     document.getElementById("unfocused_opacity").addEventListener("input", () => {
+      const input = document.getElementById("unfocused_opacity");
+      if (input.readOnly) {
+        return;
+      }
       api.event.emit("appearance-preview", {
-        unfocused_opacity: Number(document.getElementById("unfocused_opacity").value),
+        unfocused_opacity: clampOpacity(input.value),
+      });
+    });
+    deskSelect.addEventListener("change", () => {
+      previewSelectedDesk().catch((error) => {
+        deskStatus.textContent = String(error);
       });
     });
     document.getElementById("refresh-desks").addEventListener("click", () => {
@@ -263,7 +325,7 @@
             updateMode: normalizeUpdateMode(updateModeSelect.value),
             autostart: document.getElementById("autostart").checked,
             alwaysOnTop: document.getElementById("always_on_top").checked,
-            unfocusedOpacity: Number(document.getElementById("unfocused_opacity").value),
+            unfocusedOpacity: clampOpacity(document.getElementById("unfocused_opacity").value),
             inactivityEnabled: document.getElementById("inactivity_enabled").checked,
             inactivityMinutes: Number(document.getElementById("inactivity_minutes").value),
             inactivityMessage: document.getElementById("inactivity_message").value,
@@ -284,6 +346,8 @@
 
   window.addEventListener("DOMContentLoaded", () => {
     start().catch((error) => {
+      loadingStatus.hidden = true;
+      form.hidden = false;
       formStatus.textContent = String(error);
     });
   });

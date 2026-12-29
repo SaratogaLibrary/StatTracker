@@ -11,6 +11,7 @@ use tauri::{
 use crate::api;
 use crate::config::{self, Config};
 use crate::db::{self, Desk, QuestionType, Stats};
+use crate::desk_setup::{self, InstalledTemplate};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use crate::sync;
@@ -186,6 +187,28 @@ pub fn read_template(storage: &str, template_id: &str) -> AppResult<TemplatePayl
     })
 }
 
+pub fn allowed_templates(config: &Config) -> Vec<TemplateInfo> {
+    let mut templates = list_templates_in(&config.storage_directory);
+    if config.templates_available.is_empty() {
+        return templates;
+    }
+    templates.retain(|template| {
+        desk_setup::template_is_allowed(config, &template.id)
+            || template.id == config.active_template
+    });
+    templates
+}
+
+fn installed_templates(storage: &str) -> Vec<InstalledTemplate> {
+    list_templates_in(storage)
+        .into_iter()
+        .map(|template| InstalledTemplate {
+            id: template.id,
+            name: template.name,
+        })
+        .collect()
+}
+
 pub fn list_templates_in(storage: &str) -> Vec<TemplateInfo> {
     let dir = PathBuf::from(storage).join("templates");
     let mut out = Vec::new();
@@ -242,7 +265,7 @@ pub fn build_bootstrap(app: &AppHandle) -> AppResult<Bootstrap> {
     let templates = if config.storage_directory.is_empty() {
         Vec::new()
     } else {
-        list_templates_in(&config.storage_directory)
+        allowed_templates(&config)
     };
     let template = if config.is_complete() {
         read_template(&config.storage_directory, &config.active_template)
@@ -410,6 +433,12 @@ pub async fn save_config(app: AppHandle, input: SaveConfigInput) -> AppResult<Bo
         inactivity_minutes: input.inactivity_minutes,
         inactivity_message: input.inactivity_message,
         active_template: input.active_template,
+        templates_available: Vec::new(),
+        templates_locked: false,
+        inactivity_timer_locked: false,
+        inactivity_message_locked: false,
+        inactivity_enabled_locked: false,
+        pinned_opacity_locked: false,
     };
     let _ = input.storage_directory;
     config.normalize();
@@ -427,6 +456,34 @@ pub async fn save_config(app: AppHandle, input: SaveConfigInput) -> AppResult<Bo
             .map_err(|_| "Internal state lock was poisoned.")?;
         inner.config.clone()
     };
+    let desk_changed = question_types_source_changed(previous.as_ref(), &config);
+    if let Some(previous) = previous.as_ref() {
+        if !desk_changed {
+            config.templates_available = previous.templates_available.clone();
+            config.templates_locked = previous.templates_locked;
+            config.inactivity_timer_locked = previous.inactivity_timer_locked;
+            config.inactivity_message_locked = previous.inactivity_message_locked;
+            config.inactivity_enabled_locked = previous.inactivity_enabled_locked;
+            config.pinned_opacity_locked = previous.pinned_opacity_locked;
+            if previous.templates_locked
+                || !desk_setup::template_is_allowed(previous, &config.active_template)
+            {
+                config.active_template = previous.active_template.clone();
+            }
+            if previous.pinned_opacity_locked {
+                config.unfocused_opacity = previous.unfocused_opacity;
+            }
+            if previous.inactivity_timer_locked {
+                config.inactivity_minutes = previous.inactivity_minutes;
+            }
+            if previous.inactivity_message_locked {
+                config.inactivity_message = previous.inactivity_message.clone();
+            }
+            if previous.inactivity_enabled_locked {
+                config.inactivity_enabled = previous.inactivity_enabled;
+            }
+        }
+    }
 
     fs::create_dir_all(&config.storage_directory)?;
     let _ = config::ensure_user_templates(&app, PathBuf::from(&config.storage_directory).as_path());
@@ -449,8 +506,7 @@ pub async fn save_config(app: AppHandle, input: SaveConfigInput) -> AppResult<Bo
     if db::list_desks(&conn).unwrap_or_default().is_empty() && !cached_desks.is_empty() {
         let _ = db::replace_desks(&conn, &cached_desks);
     }
-    let needs_remote_types =
-        question_types_source_changed(previous.as_ref(), &config) || cached.is_empty();
+    let needs_remote_types = desk_changed || cached.is_empty();
     {
         let state = app.state::<AppState>();
         let mut inner = state
@@ -470,7 +526,7 @@ pub async fn save_config(app: AppHandle, input: SaveConfigInput) -> AppResult<Bo
         let handle = app.clone();
         let refresh_config = config.clone();
         tauri::async_runtime::spawn(async move {
-            let _ = sync::refresh_types(&handle, &refresh_config).await;
+            let _ = sync::refresh_types(&handle, &refresh_config, desk_changed).await;
             publish_saved_config(&handle, true);
         });
     } else {
@@ -490,8 +546,56 @@ pub async fn refresh_question_types(app: AppHandle) -> AppResult<Bootstrap> {
             .map_err(|_| "Internal state lock was poisoned.")?;
         inner.config.clone().ok_or(AppError::NotConfigured)?
     };
-    let _ = sync::refresh_types(&app, &config).await;
+    let _ = sync::refresh_types(&app, &config, false).await;
     build_bootstrap(&app)
+}
+
+#[tauri::command]
+pub async fn preview_desk_settings(
+    app: AppHandle,
+    base_url: String,
+    desk_id: i64,
+) -> AppResult<DeskSettingsPreview> {
+    let base_url = config::normalize_base_url(&base_url);
+    if base_url.is_empty() || desk_id <= 0 {
+        return Err(AppError::Message(
+            "A base URL and desk are required to load desk settings.".into(),
+        ));
+    }
+    let setup = api::fetch_desk_setup(&base_url, desk_id).await?;
+    let storage = pending_or_configured_storage(&app)?;
+    let mut config = {
+        let state = app.state::<AppState>();
+        let inner = state
+            .inner
+            .lock()
+            .map_err(|_| "Internal state lock was poisoned.")?;
+        inner
+            .config
+            .clone()
+            .unwrap_or_else(|| Config::defaults(storage.to_string_lossy().into_owned()))
+    };
+    let desk_changed =
+        !config.is_complete() || config.desk_id != desk_id || config.base_url != base_url;
+    config.storage_directory = storage.to_string_lossy().into_owned();
+    config.base_url = base_url;
+    config.desk_id = desk_id;
+    let _ = config::ensure_user_templates(&app, &storage);
+    let installed = installed_templates(&config.storage_directory);
+    desk_setup::apply_desk_metadata(
+        &mut config,
+        setup.metadata.as_ref(),
+        &installed,
+        desk_changed,
+    );
+    let templates = allowed_templates(&config);
+    Ok(DeskSettingsPreview { config, templates })
+}
+
+#[derive(Debug, Serialize)]
+pub struct DeskSettingsPreview {
+    pub config: Config,
+    pub templates: Vec<TemplateInfo>,
 }
 
 #[tauri::command]
@@ -504,7 +608,10 @@ pub fn cycle_template(app: AppHandle) -> AppResult<Bootstrap> {
             .map_err(|_| "Internal state lock was poisoned.")?;
         inner.config.clone().ok_or(AppError::NotConfigured)?
     };
-    let templates = list_templates_in(&config.storage_directory);
+    if config.templates_locked {
+        return build_bootstrap(&app);
+    }
+    let templates = allowed_templates(&config);
     if templates.len() < 2 {
         return build_bootstrap(&app);
     }

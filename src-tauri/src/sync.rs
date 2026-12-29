@@ -40,7 +40,7 @@ pub async fn sync_once(app: &AppHandle) -> AppResult<bool> {
 
 async fn drain_unsynced(app: &AppHandle) -> AppResult<bool> {
     loop {
-        let (base_url, desk_id, queue) = {
+        let (base_url, queue) = {
             let state = app.state::<AppState>();
             let inner = state
                 .inner
@@ -53,11 +53,11 @@ async fn drain_unsynced(app: &AppHandle) -> AppResult<bool> {
             let Some(conn) = inner.db.as_ref() else {
                 return Ok(inner.online);
             };
-            (config.base_url.clone(), config.desk_id, db::unsynced(conn)?)
+            (config.base_url.clone(), db::unsynced(conn)?)
         };
 
         if queue.is_empty() {
-            return confirm_reachable(app, &base_url, desk_id).await;
+            return confirm_reachable(app, &base_url).await;
         }
 
         for item in queue {
@@ -91,11 +91,42 @@ async fn drain_unsynced(app: &AppHandle) -> AppResult<bool> {
     }
 }
 
+fn apply_and_store_metadata(
+    app: &AppHandle,
+    fallback: &Config,
+    metadata: Option<&crate::desk_setup::DeskMetadata>,
+    desk_changed: bool,
+) {
+    let mut config = {
+        let state = app.state::<AppState>();
+        let Ok(inner) = state.inner.lock() else {
+            return;
+        };
+        inner.config.clone().unwrap_or_else(|| fallback.clone())
+    };
+    if config.desk_id != fallback.desk_id || config.base_url != fallback.base_url {
+        config = fallback.clone();
+    }
+    let installed = crate::commands::list_templates_in(&config.storage_directory)
+        .into_iter()
+        .map(|template| crate::desk_setup::InstalledTemplate {
+            id: template.id,
+            name: template.name,
+        })
+        .collect::<Vec<_>>();
+    crate::desk_setup::apply_desk_metadata(&mut config, metadata, &installed, desk_changed);
+    let _ = crate::config::save_config(app, &config);
+    if let Ok(mut inner) = app.state::<AppState>().inner.lock() {
+        inner.config = Some(config);
+    }
+}
+
 /// An empty queue is not evidence the server is reachable. The idle sync
-/// uses the configured desk view as a probe so a bad base URL stays offline.
-async fn confirm_reachable(app: &AppHandle, base_url: &str, desk_id: i64) -> AppResult<bool> {
-    match api::fetch_question_types(base_url, desk_id).await {
-        Ok(_) => {
+/// checks the base URL itself so a bad host stays offline without querying
+/// desk or tally endpoints. File and network paths are treated as online.
+async fn confirm_reachable(app: &AppHandle, base_url: &str) -> AppResult<bool> {
+    match api::probe_base_url(base_url).await {
+        Ok(()) => {
             set_online(app, true, None);
             Ok(true)
         }
@@ -126,15 +157,21 @@ pub struct ConnectivityEvent {
     pub last_error: Option<String>,
 }
 
-pub async fn refresh_types(app: &AppHandle, config: &Config) -> AppResult<Vec<db::QuestionType>> {
-    match api::fetch_question_types(&config.base_url, config.desk_id).await {
-        Ok(types) => {
+pub async fn refresh_types(
+    app: &AppHandle,
+    config: &Config,
+    desk_changed: bool,
+) -> AppResult<Vec<db::QuestionType>> {
+    match api::fetch_desk_setup(&config.base_url, config.desk_id).await {
+        Ok(setup) => {
+            let types = setup.question_types;
             if let Ok(mut inner) = app.state::<AppState>().inner.lock() {
                 if let Some(conn) = inner.db.as_ref() {
                     let _ = db::replace_question_types(conn, &types);
                 }
                 inner.question_types = types.clone();
             }
+            apply_and_store_metadata(app, config, setup.metadata.as_ref(), desk_changed);
             set_online(app, true, None);
             let _ = sync_once(app).await;
             Ok(types)
